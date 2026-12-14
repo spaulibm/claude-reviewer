@@ -1,0 +1,68 @@
+# Claude Review (basic)
+#
+# On every pull request, Claude reviews the changed code for security
+# vulnerabilities and general correctness, then posts one review comment.
+#
+# Setup:
+#   1. Copy this file into your repo at .github/workflows/claude-review.yml
+#   2. Add your Anthropic API key as a repo secret named ANTHROPIC_API_KEY
+#      (Settings -> Secrets and variables -> Actions -> New repository secret)
+#   3. Open a pull request.
+
+name: Claude Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Claude review
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: |
+            --max-turns 20
+            --allowedTools "Read,Glob,Grep,Bash(git diff:*),Bash(git log:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)"
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            Review the changes in this pull request. Use `gh pr diff` to see
+            the changes and read surrounding files for context.
+
+            Focus on:
+            1. Security vulnerabilities introduced or touched by this PR, such as
+               injection (SQL, command, XSS), broken access control, hardcoded
+               secrets, path traversal, SSRF, insecure deserialization, and
+               unsafe crypto or TLS settings.
+            2. Obvious correctness bugs (null/undefined handling, off-by-one
+               errors, unhandled errors, race conditions).
+
+            Rules:
+            - Report only real issues with a concrete impact. Skip style nits
+              and speculative problems.
+            - Do not comment on code the PR does not change.
+
+            Output: post ONE comment on the PR with `gh pr comment` containing
+            a markdown table with columns Severity (Critical/High/Medium/Low),
+            File:Line, Category (CWE id if known), Issue, and Suggested fix.
+            If you find nothing, say "No security or correctness issues found
+            in this PR."
